@@ -4,11 +4,8 @@ from rag.llm import (
     AIServiceUnavailableError,
     BaseLLM,
     GroqLLM,
-    MockLLM,
-    OllamaLLM,
     UnavailableLLM,
     build_llm,
-    is_ollama_available,
 )
 from rag.loader import Document, load_file, load_uploaded_file, load_url
 from rag.pipeline import IngestionReport, PreparedQuery, RAGPipeline, RAGResponse
@@ -22,8 +19,6 @@ __all__ = [
     "Document",
     "GroqLLM",
     "IngestionReport",
-    "MockLLM",
-    "OllamaLLM",
     "PreparedQuery",
     "RAGPipeline",
     "RAGResponse",
@@ -33,7 +28,6 @@ __all__ = [
     "build_llm",
     "chunk_document",
     "chunk_text",
-    "is_ollama_available",
     "load_file",
     "load_uploaded_file",
     "load_url",

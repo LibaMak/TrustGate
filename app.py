@@ -316,11 +316,10 @@ def main() -> None:
         return
 
     # ---------------- Chat & Documents Page ----------------
-    if settings.llm_mode == "cloud":
-        st.info(
-            "Cloud Mode Notice: Text is sent to an external API after redaction. "
-            "Do not upload highly confidential documents."
-        )
+    st.info(
+        "Cloud Mode Notice: Text is sent to an external API after redaction. "
+        "Do not upload highly confidential documents."
+    )
 
     _render_upload_and_warning_cards(report, shield_enabled)
 

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from rag.chunker import Chunk, chunk_document
-from rag.llm import BaseLLM, MockLLM
+from rag.llm import BaseLLM, UnavailableLLM
 from rag.loader import Document, load_file
 from rag.retriever import RetrievedChunk, TfidfRetriever
 from shield import (
@@ -53,7 +53,7 @@ class RAGPipeline:
         chunk_overlap: int = 100,
         top_k: int = 3,
     ) -> None:
-        self.llm: BaseLLM = llm or MockLLM()
+        self.llm: BaseLLM = llm or UnavailableLLM()
         self.shield: TrustGateShield = shield or TrustGateShield(enabled=True)
         self.retriever = TfidfRetriever()
         self.chunk_size = chunk_size

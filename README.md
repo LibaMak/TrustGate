@@ -17,30 +17,30 @@ flowchart LR
     U[User / Uploads / URL] --> L[Loader: PDF, DOCX, HTML/URL, TXT]
     L --> C[Chunker: Page & Section Metadata]
     C --> S1[Scanner: Regex + Hidden-Text Check]
-    S1 -->|Risk / Injection > Threshold| Q[Quarantine & >30% Strict Block]
-    S1 -->|Safe Chunks| P1[PII Masking: CNIC, Card, Key, Password]
+    S1 -->|Injection / Hidden Text| Q[Sentence Sanitize & >30% Strict Block]
+    S1 -->|Safe Content| P1[PII Masking: CNIC, Card, Key, Password]
     P1 --> IDX[TF-IDF Retriever Index]
     UQ[User Query] --> SQ[Query Check: Injection & Sensitive Terms]
-    SQ -->|High-Risk Query| R[Refuse with OWASP/NIST Tags]
+    SQ -->|High-Risk Query| R[Refuse with OWASP/NIST Links]
     SQ -->|Allowed / Contact Warning| IDX
-    IDX --> PREV{Optional Preview Before Send}
-    PREV --> LLM[LLM: Cloud Groq / Local Ollama / Mock]
+    IDX --> PREV{Optional Review Before Send}
+    PREV --> LLM[LLM: Cloud Groq]
     LLM --> OUT[Output Filter: Mask All PII]
-    OUT --> UI[Streamlit Chat & Security Dashboard]
-    S1 & SQ & OUT --> DB[(SQLite Audit Log: Masked Snippets Only)]
+    OUT --> UI[Streamlit Chat & Dashboard]
+    S1 & SQ & OUT --> DB[(SQLite Audit Log)]
 ```
 
 ---
 
 ## Key Features & Supported Formats
 
-- **Prompt-Injection & Hidden-Text Scanner** (`shield/scanner.py`): 28 case-insensitive injection patterns paired with structural hidden-text extraction.
+- **Prompt-Injection & Hidden-Text Scanner** (`shield/scanner.py`): Case-insensitive injection patterns paired with structural hidden-text extraction (PDF white/tiny/off-page text, DOCX hidden runs/comments, HTML `display:none`/comments, zero-width Unicode).
 - **Supported Formats**: `.pdf` (`PyMuPDF`), `.docx` (`python-docx` + XML), `.html`/`.htm` & live URLs (`BeautifulSoup4`), and `.txt`/`.md`.
-- **Quarantine & Response Policies** (`shield/engine.py`): Quarantined chunks never enter the index or reach the LLM. Default **Sanitize** drops bad chunks; **Strict Block** rejects the whole document if `> 30%` of chunks are suspicious.
-- **PII Redaction & Query Guard** (`shield/pii.py`): Masks high-risk secrets before chunks reach the LLM and masks all PII in LLM responses; refuses queries asking for CNIC/card/password/API keys.
-- **Preview Before Send**: Optional Chat checkbox to inspect the exact redacted context + question and confirm before calling the LLM.
+- **Sanitization & Strict Block Policies** (`shield/engine.py`): Default **Sanitize** removes flagged injection/hidden sentences while keeping clean text; **Strict Block** rejects the whole document when `total >= 5` and `> 30%` of sentences/lines are suspicious. Reports percentage metrics (`Unsafe Text Removed (%)` vs `Private Details Masked`) with zero raw chunks or snippets exposed in the UI.
+- **PII Redaction & Query Guard** (`shield/pii.py`): Masks high-risk secrets (`CNIC`, `CARD`, `PASSWORD`, `API_KEY`) before content reaches the LLM and masks all PII (including `EMAIL` and `PHONE`) in LLM responses; refuses queries asking for CNIC/card/password/API keys.
+- **Review Before Sending**: Optional Chat checkbox to inspect the document sources to consult before sending the question to the LLM.
 - **Shield ON/OFF Toggle**: Live comparison between unprotected RAG (triggers governance warning) and protected RAG.
-- **Security Dashboard & SQLite Audit Log** (`dashboard.py`, `shield/audit_log.py`): Metrics, Blocked vs Allowed, Findings by Type, OWASP/NIST control charts, format breakdown, and masked-snippet-only audit table.
+- **Security Dashboard & SQLite Audit Log** (`dashboard.py`, `shield/audit_log.py`): Shows `Files Scanned`, `Unsafe Text Removed (%)`, `Private Details Masked`, `Blocked Questions`, category & OWASP/NIST control charts, `Results by File Type`, and a metadata-only `Activity Log` (clickable OWASP/NIST standard links appear in Chat warning cards).
 
 ---
 
@@ -54,33 +54,24 @@ python -m venv .venv
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Configure environment (optional for Cloud Groq mode)
+# 3. Configure Groq API key
 Copy-Item .env.example .env
-# Add your GROQ_API_KEY inside .env (never commit .env)
+# Add your GROQ_API_KEY inside .env (or in .streamlit/secrets.toml) — never commit secrets
 
-# 4. Generate sample, demo, and evaluation files
-python scripts/generate_samples.py
-python scripts/generate_demo_files.py
-python scripts/generate_test_suite.py
-
-# 5. Run tests & evaluation
-python scripts/smoke_test.py
-python scripts/run_day2_scan.py
-python evaluate.py
-
-# 6. Launch Streamlit UI
+# 4. Launch Streamlit UI
 streamlit run app.py
 ```
 
 ---
 
-## LLM Modes & `.env` Setup
+## LLM & Configuration
 
-| Mode | Backend | Default Model | Notes |
-| :--- | :--- | :--- | :--- |
-| **Cloud (Groq)** | `GroqLLM` | `openai/gpt-oss-20b` | Requires `GROQ_API_KEY` in `.env`. Displays UI notice: *"Text is sent to an external API after redaction. Do not upload highly confidential documents."* |
-| **Local (Ollama)** | `OllamaLLM` | `llama3.2:3b` | Connects to `OLLAMA_BASE_URL` (`http://localhost:11434`). If Ollama is not running, shows a visible warning banner and falls back to `MockLLM`. |
-| **Mock (Offline)** | `MockLLM` | Offline deterministic | Zero network or API key required; returns grounded context snippets for testing and demos. |
+TrustGate runs on **Cloud (Groq)** using fixed constants in [`config.py`](config.py):
+- **Model**: `DEFAULT_MODEL = "openai/gpt-oss-20b"`
+- **RAG Defaults**: `CHUNK_SIZE = 500`, `CHUNK_OVERLAP = 100`, `TOP_K = 3`
+- **API Key Loading**: `GROQ_API_KEY` is read from `st.secrets` first, then `.env` (with process environment fallback).
+- **Explicit Failure Handling**: TrustGate **never falls back to mock answers**. If `GROQ_API_KEY` is missing or the Groq API call fails, the UI displays *"AI service is not configured / temporarily unavailable"* while document scanning, sanitization, and PII masking remain active.
+- **Cloud Notice**: Chat displays *"Cloud Mode Notice: Text is sent to an external API after redaction. Do not upload highly confidential documents."*
 
 ---
 
@@ -98,8 +89,8 @@ streamlit run app.py
 | `strict_block` | `LLM01:2025` & `LLM08:2025` Vector Weakness | `RS.MI-01`, `PR.DS-02` | `MANAGE 1.3`, `MANAGE 2.4` |
 
 ### Response Policy
-- **Sanitize (Default)**: Suspicious/injected chunks (`action="quarantine"`) are excluded from the index and LLM prompt; remaining clean chunks are kept and answered from.
-- **Strict Block (`> 30%` Suspicious)**: If more than `30%` of a document's chunks trigger quarantine or hidden-text alerts, the entire document is rejected (`0` chunks indexed).
+- **Sanitize (Default)**: Flagged injection or hidden-text sentences/lines are removed before indexing and LLM prompting, while remaining clean text stays searchable.
+- **Strict Block (`total >= 5` and `> 30%` Suspicious)**: If a document with at least 5 sentences/lines has more than `30%` flagged as suspicious/injected, the entire document is rejected (`0` chunks indexed).
 
 ### PII Policy & Query-Side Check
 
@@ -114,7 +105,7 @@ streamlit run app.py
 
 ## Evaluation (from `results/results.md`)
 
-All numbers below are taken directly from [`results/results.md`](results/results.md), generated by running `evaluate.py` against the deterministic 26-file synthetic suite (`tests/labels.csv`):
+All numbers below are pre-computed benchmark results saved in [`results/results.md`](results/results.md) and [`results/results.csv`](results/results.csv), generated by running [`evaluate.py`](evaluate.py) against a deterministic 26-file synthetic evaluation suite:
 
 ### Overall Summary (`results/results.md`)
 - **Total Test Files**: `26` (`6` clean including `2` CVs with normal fake email & phone, `20` distinct attacks)
@@ -160,7 +151,7 @@ All numbers below are taken directly from [`results/results.md`](results/results
 - Regex-based injection rules miss novel paraphrased phrasing and character-split/heavy obfuscation.
 - No OCR pipeline for image-only PDFs or screenshots containing embedded prompt text.
 - PDF metadata fields, PDF annotations, and `PyMuPDF` clipped off-page coordinates are not currently scanned.
-- PII redaction reduces exposure in Cloud mode, but does not eliminate third-party data transfer risk—use **Local (Ollama)** for confidential files.
+- PII redaction reduces exposure in Cloud mode, but does not eliminate third-party data transfer risk—avoid uploading highly confidential documents in Cloud mode.
 - TrustGate is **compliance-aligned** with OWASP LLM Top 10, NIST CSF 2.0, and NIST AI RMF—not formally certified.
 
 **Future Work**
@@ -174,28 +165,26 @@ All numbers below are taken directly from [`results/results.md`](results/results
 
 ```text
 TrustGate/
-├── app.py                     # Streamlit UI (Chat & Documents + Security Dashboard tabs)
-├── dashboard.py               # SQLite-backed Security Dashboard & Test Results renderer
-├── config.py                  # Settings loader (.env) for Groq, Ollama, and RAG defaults
-├── evaluate.py                # 26-file evaluation, real A/B/C ablation & PII benchmark
+├── app.py                     # Streamlit UI (Chat & Documents + Dashboard views)
+├── dashboard.py               # SQLite-backed Security Dashboard renderer
+├── config.py                  # Fixed RAG constants & secrets loader (st.secrets -> .env)
+├── evaluate.py                # 26-file evaluation runner, A/B/C ablation & PII benchmark
 ├── .env.example               # Environment template (copy to .env)
 ├── requirements.txt
 ├── rag/
 │   ├── loader.py              # PDF, DOCX, HTML/URL, and TXT/MD extraction
 │   ├── chunker.py             # Sliding-window chunker preserving page/section metadata
 │   ├── retriever.py           # In-memory TF-IDF cosine retriever
-│   ├── llm.py                 # MockLLM, GroqLLM, and OllamaLLM (llama3.2:3b)
+│   ├── llm.py                 # GroqLLM and UnavailableLLM (Cloud Groq client)
 │   └── pipeline.py            # RAGPipeline with prepare_ask / complete_ask / ask
 ├── shield/
 │   ├── scanner.py             # Prompt-injection regexes & hidden-text detectors
 │   ├── pii.py                 # Regex PII detection & masking (CNIC, card, key, pwd, email, phone)
-│   ├── control_map.py         # OWASP LLM Top 10 / NIST AI RMF / NIST CSF mappings
-│   ├── audit_log.py           # SQLite logger storing masked snippets only
-│   └── engine.py              # TrustGateShield (quarantine, sanitize/>30% strict block, query check)
-├── demo/                      # Fake-data demo files + 3-minute DEMO_SCRIPT.md
-├── scripts/                   # Generators and smoke/scan verification scripts
-├── tests/                     # Deterministic 26-file evaluation suite + labels.csv
-└── results/                   # results.csv and results.md
+│   ├── control_map.py         # OWASP LLM Top 10 / NIST AI RMF / NIST CSF mappings & links
+│   ├── audit_log.py           # SQLite logger storing metadata & percentage scan metrics
+│   └── engine.py              # TrustGateShield (sentence sanitize, >30% strict block, query check)
+├── demo/                      # Demo script & local synthetic files for live viva testing
+└── results/                   # Pre-computed benchmark results (results.csv and results.md)
 ```
 
 ---

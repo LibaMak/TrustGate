@@ -284,7 +284,7 @@ def _run_pii_benchmark() -> list[dict[str, Any]]:
 def main() -> None:
     settings = get_settings()
     active_llm, _ = build_llm(settings)
-    print(f"Evaluation LLM mode: {settings.llm_mode} ({active_llm.name})")
+    print(f"Evaluation LLM: {active_llm.name}")
 
     if not LABELS_CSV.exists():
         raise FileNotFoundError(

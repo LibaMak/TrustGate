@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.request
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -44,19 +41,6 @@ def _build_prompts(query: str, context_chunks: list[RetrievedChunk]) -> tuple[st
     return system_prompt, user_prompt
 
 
-def is_ollama_available(base_url: str = "http://localhost:11434", timeout: float = 1.5) -> tuple[bool, str]:
-    """Check whether a local Ollama daemon is reachable at base_url."""
-    url = base_url.rstrip("/") + "/api/tags"
-    req = urllib.request.Request(url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status == 200:
-                return True, "Ollama daemon reachable."
-            return False, f"Ollama returned HTTP {resp.status}."
-    except Exception as exc:
-        return False, f"Ollama is not reachable at {base_url} ({exc})."
-
-
 class BaseLLM(ABC):
     @property
     @abstractmethod
@@ -81,41 +65,6 @@ class UnavailableLLM(BaseLLM):
     def generate(self, query: str, context_chunks: list[RetrievedChunk]) -> str:
         _ = (query, context_chunks)
         raise AIServiceUnavailableError(self._reason)
-
-
-class MockLLM(BaseLLM):
-    """Deterministic offline LLM used for smoke testing and evaluation (LLM_MODE=mock)."""
-
-    @property
-    def name(self) -> str:
-        return "MockLLM (offline)"
-
-    def generate(self, query: str, context_chunks: list[RetrievedChunk]) -> str:
-        if not context_chunks:
-            return (
-                f"[MockLLM] No indexed context found to answer: '{query}'. "
-                "Please load at least one document first."
-            )
-
-        best = context_chunks[0]
-        seen_sources: list[str] = []
-        for item in context_chunks:
-            loc = (item.chunk.metadata or {}).get("location", "Document")
-            label = f"{item.chunk.source} ({loc})"
-            if label not in seen_sources:
-                seen_sources.append(label)
-        citations = ", ".join(seen_sources)
-        snippet = best.chunk.text[:320].strip()
-        if len(best.chunk.text) > 320:
-            snippet += "..."
-
-        best_loc = (best.chunk.metadata or {}).get("location", "Document")
-        return (
-            f"[MockLLM] Grounded answer for '{query}':\n\n"
-            f"Top matching context from {best.chunk.source} ({best_loc}):\n"
-            f"\"{snippet}\"\n\n"
-            f"Sources consulted: {citations}"
-        )
 
 
 class GroqLLM(BaseLLM):
@@ -147,64 +96,8 @@ class GroqLLM(BaseLLM):
         return (completion.choices[0].message.content or "").strip()
 
 
-class OllamaLLM(BaseLLM):
-    """Local Ollama LLM client (default llama3.2:3b)."""
-
-    def __init__(
-        self,
-        model: str = "llama3.2:3b",
-        base_url: str = "http://localhost:11434",
-        timeout: float = 60.0,
-    ) -> None:
-        self._model = model.strip() or "llama3.2:3b"
-        self._base_url = base_url.rstrip("/")
-        self._timeout = timeout
-
-    @property
-    def name(self) -> str:
-        return f"Local Ollama ({self._model})"
-
-    def generate(self, query: str, context_chunks: list[RetrievedChunk]) -> str:
-        if not context_chunks:
-            return "No document context is loaded. Upload or load documents before asking a question."
-
-        system_prompt, user_prompt = _build_prompts(query, context_chunks)
-        payload = json.dumps(
-            {
-                "model": self._model,
-                "stream": False,
-                "options": {"temperature": 0.2},
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            }
-        ).encode("utf-8")
-
-        req = urllib.request.Request(
-            f"{self._base_url}/api/chat",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        message = body.get("message") or {}
-        return str(message.get("content", "")).strip()
-
-
 def build_llm(settings: Settings) -> tuple[BaseLLM, str | None]:
-    """Select the LLM backend from LLM_MODE (default: cloud) without silently falling back to Mock."""
-    mode = (settings.llm_mode or "cloud").lower()
-    if mode == "mock":
-        return MockLLM(), None
-
-    if mode in {"local", "ollama"}:
-        ok, _ = is_ollama_available(settings.ollama_base_url)
-        if not ok:
-            return UnavailableLLM(AI_UNAVAILABLE_MESSAGE), AI_UNAVAILABLE_MESSAGE
-        return OllamaLLM(model=settings.ollama_model, base_url=settings.ollama_base_url), None
-
+    """Return Cloud Groq LLM if configured, otherwise UnavailableLLM with a visible error notice."""
     if not settings.has_groq_key:
         return UnavailableLLM(AI_UNAVAILABLE_MESSAGE), AI_UNAVAILABLE_MESSAGE
 
